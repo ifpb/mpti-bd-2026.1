@@ -1,0 +1,108 @@
+# Aula 10 — Panorama NoSQL: stack poliglota
+# ─────────────────────────────────────────────────────────────
+# Quatro famílias NoSQL, o MESMO domínio (livraria das aulas 08/09):
+#
+#   Redis (chave-valor) · Neo4j (grafo) · Cassandra (wide-column) · Elasticsearch (busca)
+#
+# Profiles permitem subir só o que você vai demonstrar (poupa RAM):
+#
+#   docker compose --profile kv    up -d   # só Redis        (~50 MB)
+#   docker compose --profile graph up -d   # só Neo4j        (~600 MB)
+#   docker compose --profile col   up -d   # só Cassandra    (~1.5 GB)
+#   docker compose --profile search up -d  # só Elasticsearch+Kibana (~2 GB)
+#   docker compose --profile all   up -d   # tudo
+#
+# Sem profile nada sobe, mantendo as portas livres fora da aula.
+#
+# UIs web:
+#   RedisInsight    http://localhost:8001
+#   Neo4j Browser   http://localhost:7474   (neo4j / livraria123)
+#   Kibana          http://localhost:5601
+# (Cassandra é só CLI: docker exec -it aula10-cassandra cqlsh)
+
+services:
+
+  # ── Chave-Valor ────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: aula10-redis
+    profiles: ["kv", "all"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis-insight:
+    image: redis/redisinsight:latest
+    container_name: aula10-redis-ui
+    profiles: ["kv", "all"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "8001:5540"
+
+  # ── Grafo ──────────────────────────────────────────────────
+  neo4j:
+    image: neo4j:5-community
+    container_name: aula10-neo4j
+    profiles: ["graph", "all"]
+    ports:
+      - "7474:7474"   # Browser (HTTP)
+      - "7687:7687"   # Bolt (driver/cypher-shell)
+    environment:
+      NEO4J_AUTH: "neo4j/livraria123"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── Wide-Column ────────────────────────────────────────────
+  cassandra:
+    image: cassandra:5.0
+    container_name: aula10-cassandra
+    profiles: ["col", "all"]
+    ports:
+      - "9042:9042"
+    environment:
+      CASSANDRA_CLUSTER_NAME: "livraria"
+      MAX_HEAP_SIZE: "512M"
+      HEAP_NEWSIZE: "128M"
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+
+  # ── Busca ──────────────────────────────────────────────────
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    container_name: aula10-elasticsearch
+    profiles: ["search", "all"]
+    ports:
+      - "9200:9200"
+    environment:
+      discovery.type: "single-node"
+      xpack.security.enabled: "false"   # sem TLS/senha — APENAS para aula/dev
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.0
+    container_name: aula10-kibana
+    profiles: ["search", "all"]
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "5601:5601"
+    environment:
+      ELASTICSEARCH_HOSTS: "http://elasticsearch:9200"
